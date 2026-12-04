@@ -25,7 +25,6 @@ import (
 	endpoint "github.com/cilium/cilium/pkg/endpoint/types"
 	"github.com/cilium/cilium/pkg/lock"
 	"github.com/cilium/cilium/pkg/logging/logfields"
-	"github.com/cilium/cilium/pkg/option"
 )
 
 // objectCache amortises the cost of BPF compilation for endpoints.
@@ -80,13 +79,9 @@ func (o *objectCache) UpdateDatapathHash(ctx context.Context, nodeCfg *config.Co
 
 	if o.baseHash == nil {
 		var err error
-		o.producer, err = hashProducer(ctx, o.logger, option.Config.BpfDir)
+		o.producer, err = agentBuildID()
 		if err != nil {
-			// Leave the templates to the next process when the agent is stopping.
-			if ctx.Err() != nil {
-				return err
-			}
-			o.logger.Warn("Cannot hash the BPF sources, compiler and agent binary, BPF templates will be recompiled", logfields.Error, err)
+			return fmt.Errorf("reading agent build ID: %w", err)
 		}
 	}
 
