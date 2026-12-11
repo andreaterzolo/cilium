@@ -4,13 +4,17 @@
 package loader
 
 import (
+	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 
+	"github.com/cilium/ebpf"
 	"github.com/cilium/hive/cell"
 	"github.com/cilium/hive/job"
 	"github.com/cilium/statedb"
 
+	dpbpf "github.com/cilium/cilium/bpf"
 	"github.com/cilium/cilium/pkg/bpf"
 	datapathconfig "github.com/cilium/cilium/pkg/datapath/config"
 	"github.com/cilium/cilium/pkg/datapath/linux/bigtcp"
@@ -49,6 +53,10 @@ type loader struct {
 	nodeConfigNotifier  *datapathconfig.NodeConfigNotifier
 	bpfCollectionLoader *bpfCollectionLoader
 
+	// We get the specs once during loader initialization and cache them here.
+	cachedEndpointSpec *ebpf.CollectionSpec
+	cachedHostSpec     *ebpf.CollectionSpec
+
 	db           *statedb.DB
 	devices      statedb.Table[*tables.Device]
 	routeManager *routeReconciler.DesiredRouteManager
@@ -75,8 +83,31 @@ type Params struct {
 	bpf.MapGroup
 }
 
+func loadEmbeddedSpec(name string) (*ebpf.CollectionSpec, error) {
+	objFile, err := dpbpf.Collections.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("opening eBPF ELF %s: %w", name, err)
+	}
+	defer objFile.Close()
+
+	spec, err := ebpf.LoadCollectionSpecFromReader(objFile.(io.ReaderAt))
+	if err != nil {
+		return nil, fmt.Errorf("loading eBPF ELF %s: %w", name, err)
+	}
+	return spec, nil
+}
+
 // newLoader returns a new loader.
-func newLoader(p Params) *loader {
+func newLoader(p Params) (*loader, error) {
+	cachedEndpointSpec, err := loadEmbeddedSpec(endpointObj)
+	if err != nil {
+		return nil, err
+	}
+	cachedHostSpec, err := loadEmbeddedSpec(hostEndpointObj)
+	if err != nil {
+		return nil, err
+	}
+
 	registerRouteInitializer(p)
 	collLoader := newBPFCollectionLoader(
 		option.Config.EnableDatapathPlugins,
@@ -94,9 +125,11 @@ func newLoader(p Params) *loader {
 		nodeConfigNotifier:  p.NodeConfigNotifier,
 		routeManager:        p.RouteManager,
 		bpfCollectionLoader: collLoader,
+		cachedEndpointSpec:  cachedEndpointSpec,
+		cachedHostSpec:      cachedHostSpec,
 		db:                  p.DB,
 		devices:             p.Devices,
-	}
+	}, nil
 }
 
 // CallsMapPath gets the BPF Calls Map for the endpoint with the specified ID.
